@@ -2,7 +2,6 @@
 
 import { STATE_CODES } from "./constants";
 import type { Complaint, UserProfile } from "./types";
-import { uid } from "./utils";
 
 const USERS = "ge_users_v2";
 const COMPLAINTS = "ge_complaints_v2";

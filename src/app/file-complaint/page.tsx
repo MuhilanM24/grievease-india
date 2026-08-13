@@ -8,6 +8,7 @@ import { generateComplaintId } from "@/lib/db";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
+import { fileToCompressedDataUrl } from "@/lib/images";
 
 export default function FileComplaint() {
   const { session, ready, fileComplaint } = useAuth();
@@ -18,6 +19,8 @@ export default function FileComplaint() {
   const [location, setLocation] = useState("");
   const [description, setDescription] = useState("");
   const [images, setImages] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!ready) return;
@@ -43,9 +46,11 @@ export default function FileComplaint() {
           </p>
           <form
             className="mt-6 space-y-4"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              fileComplaint({
+              setError("");
+              setBusy(true);
+              const r = await fileComplaint({
                 complaintId: generateComplaintId(user.state),
                 title,
                 category,
@@ -56,7 +61,9 @@ export default function FileComplaint() {
                 description,
                 imageUrls: images,
               });
-              router.push("/my-complaints");
+              setBusy(false);
+              if (!r.ok) setError(r.error || "Could not submit. Check Firebase Storage rules.");
+              else router.push("/my-complaints");
             }}
           >
             <Input label="Title" maxLength={100} value={title} onChange={(e) => setTitle(e.target.value)} required />
@@ -88,18 +95,14 @@ export default function FileComplaint() {
                 accept="image/*"
                 multiple
                 className="w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-sm transition hover:border-indigo-300"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const files = Array.from(e.target.files || []).slice(0, 3);
-                  Promise.all(
-                    files.map(
-                      (f) =>
-                        new Promise<string>((res) => {
-                          const r = new FileReader();
-                          r.onload = () => res(String(r.result));
-                          r.readAsDataURL(f);
-                        })
-                    )
-                  ).then(setImages);
+                  try {
+                    const next = await Promise.all(files.map((f) => fileToCompressedDataUrl(f)));
+                    setImages(next);
+                  } catch {
+                    setError("Could not read that photo. Use a JPG or PNG under 5MB.");
+                  }
                 }}
               />
             </label>

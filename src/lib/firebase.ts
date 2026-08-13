@@ -23,7 +23,9 @@ if (isFirebaseConfigured && typeof window !== "undefined") {
   app = getApps()[0] || initializeApp(config);
   auth = getAuth(app);
   db = getFirestore(app);
-  storage = getStorage(app);
+  storage = config.storageBucket
+    ? getStorage(app, `gs://${config.storageBucket}`)
+    : getStorage(app);
 }
 
 export const firebaseApp = app;

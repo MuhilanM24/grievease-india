@@ -25,7 +25,7 @@ import {
   setDoc,
   updateDoc,
 } from "firebase/firestore";
-import { getDownloadURL, ref, uploadString } from "firebase/storage";
+import { uploadProofPhoto } from "./upload";
 import {
   getComplaints,
   getSession,
@@ -42,7 +42,6 @@ import { uid } from "./utils";
 import {
   firebaseAuth,
   firebaseDb,
-  firebaseStorage,
   googleProvider,
   isFirebaseConfigured,
 } from "./firebase";
@@ -68,7 +67,7 @@ type AuthCtx = {
       Complaint,
       "id" | "userId" | "createdAt" | "updatedAt" | "upvotes" | "upvotedBy" | "statusHistory" | "status"
     > & { complaintId: string }
-  ) => Promise<void>;
+  ) => Promise<{ ok: boolean; error?: string }>;
   updateStatus: (id: string, status: Complaint["status"], remark: string) => Promise<void>;
   upvote: (id: string) => Promise<void>;
 };
@@ -274,46 +273,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const uploadImages = async (userId: string, images: string[]) => {
-    if (!firebaseStorage) return images.filter((u) => u.startsWith("http"));
     const urls: string[] = [];
     for (let i = 0; i < images.length; i++) {
       const img = images[i];
-      if (img.startsWith("http")) {
-        urls.push(img);
-        continue;
-      }
-      if (!img.startsWith("data:")) continue;
-      const path = `complaints/${userId}/${Date.now()}_${i}.jpg`;
-      const r = ref(firebaseStorage, path);
-      await uploadString(r, img, "data_url");
-      urls.push(await getDownloadURL(r));
+      if (!img) continue;
+      urls.push(await uploadProofPhoto(userId, img, i));
     }
     return urls;
   };
 
   const fileComplaint: AuthCtx["fileComplaint"] = async (c) => {
-    if (session?.kind !== "citizen") return;
-    const now = new Date().toISOString();
-    const imageUrls = await uploadImages(session.user.uid, c.imageUrls || []);
-    const rec: Complaint = {
-      ...c,
-      id: uid("c"),
-      complaintId: c.complaintId || generateComplaintId(session.user.state),
-      userId: session.user.uid,
-      imageUrls,
-      status: "Submitted",
-      statusHistory: [{ status: "Submitted", timestamp: now, remark: "Complaint lodged." }],
-      upvotes: 1,
-      upvotedBy: [session.user.uid],
-      createdAt: now,
-      updatedAt: now,
-    };
-    if (firebaseDb) {
-      const { id, ...payload } = rec;
-      void id;
-      await addDoc(collection(firebaseDb, "complaints"), { ...payload, createdAt: now, server: serverTimestamp() });
-    } else {
-      saveComplaint(rec);
+    if (session?.kind !== "citizen") return { ok: false, error: "Please login as a citizen." };
+    try {
+      const now = new Date().toISOString();
+      const imageUrls = await uploadImages(session.user.uid, c.imageUrls || []);
+      const rec: Complaint = {
+        ...c,
+        id: uid("c"),
+        complaintId: c.complaintId || generateComplaintId(session.user.state),
+        userId: session.user.uid,
+        imageUrls,
+        status: "Submitted",
+        statusHistory: [{ status: "Submitted", timestamp: now, remark: "Complaint lodged." }],
+        upvotes: 1,
+        upvotedBy: [session.user.uid],
+        createdAt: now,
+        updatedAt: now,
+      };
+      if (firebaseDb) {
+        const { id, ...payload } = rec;
+        void id;
+        await addDoc(collection(firebaseDb, "complaints"), {
+          ...payload,
+          createdAt: now,
+          server: serverTimestamp(),
+        });
+      } else {
+        saveComplaint(rec);
+      }
+      return { ok: true };
+    } catch (e: unknown) {
+      return { ok: false, error: e instanceof Error ? e.message : "Could not file complaint." };
     }
   };
 
@@ -373,6 +373,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updateStatus,
       upvote,
     }),
+    // Auth helpers close over latest session/complaints.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [session, ready, complaints]
   );
 
